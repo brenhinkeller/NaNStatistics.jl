@@ -35,6 +35,40 @@
     @test_throws AssertionError histcounts!(zeros(5,10), x, y, xedges, yedges)
     @test_throws AssertionError histcounts!(zeros(10,5), x, y, xedges, yedges)
 
+@testset "Descending histogram edges" begin
+    values = [0, 0.5, 1, 2, 2.5, 2.5, 3, NaN, 4]
+    edges = 3:-1:0
+    expected = [3, 1, 2]
+    @test histcounts(values, edges) == expected
+    @test histcounts(values, 3, 0, 3) == expected
+    @test histcountindices(values, edges) == (expected, [0, 3, 3, 2, 1, 1, 1, 0, 0])
+    @test histcounts(values, edges; normalize=true) ≈ expected ./ sum(expected)
+
+    counts = [10, 20, 30]
+    bins = fill(-1, length(values))
+    @test histcounts!(counts, values, edges) === counts
+    @test counts == [13, 21, 32]
+    NaNStatistics.histcountindices!(counts, bins, values, edges)
+    @test counts == [16, 22, 34]
+    @test bins == [-1, 3, 3, 2, 1, 1, 1, -1, -1]
+
+    x = [1, 1, 3, 5, 5, 5, 6, 0, 2]
+    y = [-0.5, 0.5, -0.5, 0.5, 0.5, 0.5, 1, 0, 0]
+    ascending = [2 1 0; 1 0 4]
+    for (xe, columns) in ((0:2:6, 1:3), (6:-2:0, 3:-1:1)),
+        (ye, rows) in ((-1:1, 1:2), (1:-1:-1, 2:-1:1))
+        expected2d = ascending[rows, columns]
+        @test histcounts(x, y, xe, ye) == expected2d
+        density = histcounts(x, y, xe, ye; normalize=true)
+        @test density ≈ expected2d ./ 16
+        @test sum(density) * abs(step(xe) * step(ye)) ≈ 1
+        seed = reshape(collect(1:6), 2, 3)
+        dest = copy(seed)
+        @test histcounts!(dest, x, y, xe, ye) === dest
+        @test dest == seed + expected2d
+    end
+end
+
 ## --- Statistics on histograms
 
     a = randn(10000) * 1.2

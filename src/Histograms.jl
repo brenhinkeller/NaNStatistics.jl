@@ -7,8 +7,8 @@ A 1D histogram, ignoring `NaN`s: calculate the number of `x` values that fall in
 each of `length(xedges)-1` equally spaced bins along the `x` axis with bin edges
 specified by `xedges`.
 
-Bins are open on the left and closed on the right, i.e., 
-(`xedges[i]`, `exedges[i+1]`] for the `i`th bin.
+Each bin excludes its smaller edge and includes its larger edge. Counts follow
+the order of `xedges`, including when the edges are decreasing.
 
 By default, the counts are returned as `Int64`s, though this can be changed by
 specifying an output type with the optional keyword argument `T`.
@@ -35,7 +35,7 @@ function histcounts(x, xedges::AbstractRange; T::Type{Tₙ}=Int64, normalize::Bo
     # Separate branches keep the eltype of `N` concrete in each, so the broadcast is inferable
     if normalize
         N = histcounts!(fill(zero(float(Tₙ)), length(xedges)-1), x, xedges)
-        N ./= nansum(N) * step(xedges)
+        N ./= nansum(N) * abs(step(xedges))
         return N
     else
         return histcounts!(fill(zero(Tₙ), length(xedges)-1), x, xedges)
@@ -51,8 +51,8 @@ histcountindices(x, xedges::AbstractRange; T=Int64)
 A 1D histogram, ignoring `NaN`s; as `histcounts` but also returning a vector of
 the bin index of each `x` value.
 
-Bins are open on the left and closed on the right, i.e., 
-(`xedges[i]`, `exedges[i+1]`] for the `i`th bin.
+Bin indices follow the order of `xedges`. Each bin excludes its smaller edge
+and includes its larger edge.
 
 ## Examples
 ```julia
@@ -80,13 +80,11 @@ A 2D histogram, ignoring `NaN`s: calculate the number of `x, y` pairs that fall 
 each square of a 2D grid of equally-spaced square bins with edges specified by
 `xedges` and `yedges`. 
 
-Bins are open on the left and closed on the right, i.e., 
-(`xedges[i]`, `exedges[i+1]`] for the `i`th x bin.
+Along each axis, a bin excludes its smaller edge and includes its larger edge.
 
-The resulting matrix `N` of counts is oriented with the lowest x and y bins in
-`N[1,1]`, where the first (vertical / row) dimension of `N` corresponds to the y
-axis (with `size(N,1) == length(yedges)-1`) and the second (horizontal / column)
-dimension of `N` corresponds to the x axis (with `size(N,2) == length(xedges)-1`).
+Rows of `N` follow the order of `yedges` (`size(N,1) == length(yedges)-1`), and
+columns follow the order of `xedges` (`size(N,2) == length(xedges)-1`). Either
+range can be decreasing.
 
 By default, the counts are returned as `Int64`s, though this can be changed by
 specifying an output type with the optional keyword argument `T`.
@@ -114,7 +112,7 @@ julia> N = histcounts(x,y,xedges,yedges)
 function histcounts(x, y, xedges::AbstractRange, yedges::AbstractRange;  T::Type{Tₙ}=Int64, normalize::Bool=false) where {Tₙ}
     if normalize
         N = histcounts!(fill(zero(float(Tₙ)), length(yedges)-1, length(xedges)-1), x, y, xedges, yedges)
-        N ./= nansum(N) * step(xedges) * step(yedges)
+        N ./= nansum(N) * abs(step(xedges)) * abs(step(yedges))
         return N
     else
         return histcounts!(fill(zero(Tₙ), length(yedges)-1, length(xedges)-1), x, y, xedges, yedges)
@@ -122,13 +120,17 @@ function histcounts(x, y, xedges::AbstractRange, yedges::AbstractRange;  T::Type
 end
 export histcounts
 
+@inline function _histbinindex(position, firstbin, lastbin, descending)
+    bin = ceil(Int, position)
+    return descending ? lastbin - (bin - firstbin) : bin
+end
+
 """
 ```julia
 histcounts!(N, x, xedges::AbstractRange)
 ```
 A 1D histogram, ignoring NaNs; as `histcounts`, but in-place, adding counts to N.
-Bins are open on the left and closed on the right, i.e., 
-(`xedges[i]`, `exedges[i+1]`] for the `i`th bin.
+Bins follow the order of `xedges` and use the same endpoints as `histcounts`.
 
 Note that counts will be added to `N`, not overwrite `N`, allowing you to produce
 cumulative histograms. However, this means you will have to initialize `N` with
@@ -141,6 +143,7 @@ function histcounts!(N::AbstractArray, x::AbstractArray, xedges::AbstractRange)
     nbins = length(xedges) - 1
     @assert length(N) == nbins "`N`` has $(length(N)) bins but `xedges` has $nbins"
     xmin, xmax = extrema(xedges)
+    descending = first(xedges) > last(xedges)
     δ𝑖δx = nbins/(xmax-xmin)
 
     # Make sure we don't have a segfault by filling beyond the length of N
@@ -155,7 +158,7 @@ function histcounts!(N::AbstractArray, x::AbstractArray, xedges::AbstractRange)
         xᵢ = x[n]
         𝑖 = (xᵢ - xmin) * δ𝑖δx + imin
         if imin < 𝑖 <= imax
-            i = ceil(Int, 𝑖)
+            i = _histbinindex(𝑖, imin + 1, imax, descending)
             N[i] += 1
         end
     end
@@ -168,8 +171,8 @@ end
 histcountindices!(N, bin, x, xedges::AbstractRange)
 ```
 A 1D histogram, ignoring NaNs; as `histcounts!`, but also recording the bin index of each
-`x` value. Bins are open on the left and closed on the right, i.e., 
-(`xedges[i]`, `exedges[i+1]`] for the `i`th bin.
+`x` value. Bin indices follow the order of `xedges` and use the same endpoints
+as `histcounts`.
 
 Note that counts will be added to `N`, not overwrite `N`, allowing you to produce
 cumulative histograms. However, this means you will have to initialize `N` with
@@ -183,6 +186,7 @@ function histcountindices!(N::AbstractArray, bin::AbstractArray, x::AbstractArra
     nbins = length(xedges) - 1
     @assert length(N) == nbins "`N`` has $(length(N)) bins but `xedges` has $nbins"
     xmin, xmax = extrema(xedges)
+    descending = first(xedges) > last(xedges)
     δ𝑖δx = nbins/(xmax-xmin)
 
     # Loop through each element of x
@@ -190,7 +194,7 @@ function histcountindices!(N::AbstractArray, bin::AbstractArray, x::AbstractArra
         xᵢ = x[n]
         𝑖 = (xᵢ - xmin) * δ𝑖δx + imin
         if imin < 𝑖 <= imax
-            i = ceil(Int, 𝑖)
+            i = _histbinindex(𝑖, imin + 1, imax, descending)
             N[i] += 1
             bin[n] = i
         end
@@ -218,11 +222,13 @@ function histcounts!(N::AbstractMatrix, x::AbstractVector, y::AbstractVector, xe
     nxbins = length(xedges)-1
     @assert size(N,2) == nxbins "`N`` has $(size(N,2)) x bins but `xedges` has $nxbins"
     xmin, xmax = extrema(xedges)
+    xdescending = first(xedges) > last(xedges)
     δ𝑗δx = nxbins / (xmax - xmin)
 
     nybins = length(yedges)-1
     @assert size(N,1) == nybins "`N`` has $(size(N,1)) y bins but `yedges` has $nybins"
     ymin, ymax = extrema(yedges)
+    ydescending = first(yedges) > last(yedges)
     δ𝑖δy = nybins / (ymax - ymin)
 
 
@@ -231,8 +237,8 @@ function histcounts!(N::AbstractMatrix, x::AbstractVector, y::AbstractVector, xe
         𝑖 = (y[n] - ymin) * δ𝑖δy + imin
         𝑗 = (x[n] - xmin) * δ𝑗δx + jmin
         if (imin < 𝑖 <= imax) && (jmin < 𝑗 <= jmax)
-            i = ceil(Int, 𝑖)
-            j = ceil(Int, 𝑗)
+            i = _histbinindex(𝑖, imin + 1, imax, ydescending)
+            j = _histbinindex(𝑗, jmin + 1, jmax, xdescending)
             N[i,j] += 1
         end
     end
